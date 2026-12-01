@@ -1,66 +1,95 @@
-import{
+import {
     db,
     checkLogin,
     collection,
-    getDocs
-}from "./firebase.js";
+    getDocs,
+    doc,
+    deleteDoc
+} from "./firebase.js";
+import { h, safeSrc } from "./utils.js";
 
-const container=document.getElementById("bookmarkContainer");
+const container = document.getElementById("bookmarkContainer");
 
-checkLogin(async(user)=>{
+function message(title, text) {
 
-    if(!user){
+    return [h("h2", {}, title), text ? h("p", {}, text) : null];
 
-        container.innerHTML=`
-        <h2>Please Login First ❤️</h2>
-        `;
+}
+
+checkLogin(async (user) => {
+
+    container.replaceChildren();
+
+    if (!user) {
+
+        container.append(...message("Please Login First ❤️", "Log in to see your bookmarked stories."));
         return;
 
     }
 
-    const snapshot=await getDocs(
+    let snapshot;
 
-        collection(db,"users",user.uid,"bookmarks")
+    try {
 
-    );
+        snapshot = await getDocs(collection(db, "users", user.uid, "bookmarks"));
 
-    if(snapshot.empty){
+    } catch (error) {
 
-        container.innerHTML=`
-        <h2>No Bookmarks Yet</h2>
-        <p>You haven't bookmarked any stories.</p>
-        `;
+        console.error("Bookmarks could not be loaded:", error);
+        container.append(...message("Something went wrong 😢", "Your bookmarks could not be loaded."));
         return;
 
     }
 
-    snapshot.forEach((item)=>{
+    if (snapshot.empty) {
 
-        const novel=item.data();
+        container.append(...message("No Bookmarks Yet", "You haven't bookmarked any stories."));
+        return;
 
-        container.innerHTML+=`
+    }
 
-        <div class="novel-card">
+    snapshot.forEach((item) => {
 
-            <img src="${novel.cover}">
+        const novel = item.data();
 
-            <div class="novel-info">
+        const card = h("div", { class: "novel-card" },
+            h("img", { src: safeSrc(novel.cover, "images/covers/placeholder.jpg"), alt: (novel.title || "Novel") + " cover", loading: "lazy" }),
+            h("div", { class: "novel-info" },
+                h("h3", {}, novel.title || "Untitled"),
+                h("a", {
+                    href: "read.html?id=" + encodeURIComponent(novel.novelId || item.id),
+                    class: "read-btn"
+                }, "Read Now"),
+                h("button", {
+                    type: "button",
+                    class: "remove-btn",
+                    onclick: async () => {
 
-                <h3>${novel.title}</h3>
+                        try {
 
-                <a
-                href="read.html?id=${novel.novelId}"
-                class="read-btn">
+                            await deleteDoc(doc(db, "users", user.uid, "bookmarks", item.id));
 
-                Read Now
+                            card.remove();
 
-                </a>
+                            if (!container.querySelector(".novel-card")) {
 
-            </div>
+                                container.append(...message("No Bookmarks Yet", "You haven't bookmarked any stories."));
 
-        </div>
+                            }
 
-        `;
+                        } catch (error) {
+
+                            console.error(error);
+                            alert("Could not remove the bookmark. Please try again.");
+
+                        }
+
+                    }
+                }, "Remove bookmark")
+            )
+        );
+
+        container.append(card);
 
     });
 

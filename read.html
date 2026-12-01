@@ -7,7 +7,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
 <title>The Quiet Shelf | Read Story</title>
-<link rel="icon" type="image/png" href="images/favicon.png">
+<link rel="icon" href="images/favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="images/favicon.ico" sizes="any">
+    <link rel="apple-touch-icon" href="images/favicon-180.png">
 <meta name="description" content="Read your favorite fantasy, mystery, horror and adventure stories on The Quiet Shelf.">
 
 <meta name="keywords" content="Read novels, fantasy stories, mystery stories, horror stories, The Quiet Shelf">
@@ -39,6 +41,7 @@
 <meta name="twitter:image" content="https://mszayys.github.io/The-Quiet-Shelf/images/logo.png">
 
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="kit.css">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -51,13 +54,15 @@
 
 <body>
 
+<div class="read-progress" aria-hidden="true" data-manual="1"><span></span></div>
+
 
     <!-- ================= NAVBAR ================= -->
 
     <header>
           
      <div class="logo">
-       <img src="images/logo.png" alt="The Quiet Shelf Logo">
+       <img src="images/logo-icon-512.png" alt="The Quiet Shelf Logo">
      </div>
 
        <nav>
@@ -207,15 +212,25 @@
 
 <!-- ================= READING TOOLS ================= -->
 
-<div class="reading-tools">
+<div class="reading-tools" role="toolbar" aria-label="Reading settings">
 
-    <button id="decreaseFont">A-</button>
+    <button id="decreaseFont" type="button" aria-label="Smaller text" title="Smaller text">A-</button>
 
-    <button id="increaseFont">A+</button>
+    <button id="increaseFont" type="button" aria-label="Larger text" title="Larger text">A+</button>
 
-    <button id="darkMode">🌙</button>
+    <span class="tool-sep" aria-hidden="true"></span>
 
-    <button id="bookmarkBtn">
+    <button id="themeLight" type="button" aria-label="Light theme" title="Light theme">☀️</button>
+
+    <button id="themeSepia" type="button" aria-label="Sepia theme" title="Sepia theme">📜</button>
+
+    <button id="darkMode" type="button" aria-label="Dark theme" title="Dark theme">🌙</button>
+
+    <button id="fullscreenBtn" type="button" aria-label="Full screen" title="Full screen" hidden>⛶</button>
+
+    <span class="tool-sep" aria-hidden="true"></span>
+
+    <button id="bookmarkBtn" type="button">
         ❤️ Bookmark
     </button>
 
@@ -302,16 +317,18 @@ RATING
 
         </span>
 
-        ⭐
+        ⭐ (<span id="ratingCount">0</span> ratings)
 
     </p>
+
+    <p class="your-rating" id="yourRating">Log in to rate this novel.</p>
 
 </div>
 <!-- ================= COMMENTS ================= -->
 
 <section class="comments-section">
 
-    <h2>💬 Reader Comments</h2>
+    <h2>💬 Reader Comments <small id="commentCount"></small></h2>
 
     <div class="comment-box">
 
@@ -339,7 +356,7 @@ RATING
 
 <div class="footer-brand">
 
-<img src="images/logo.png">
+<img alt="The Quiet Shelf" src="images/logo-circular-1024.png">
 
 <p>
 
@@ -365,10 +382,10 @@ and every page feels like home.
 
 <h3>Genres</h3>
 
-<a href="#">Fantasy</a>
-<a href="#">Mystery</a>
-<a href="#">Horror</a>
-<a href="#">Adventure</a>
+<a href="novels.html#Fantasy">Fantasy</a>
+<a href="novels.html#Mystery">Mystery</a>
+<a href="novels.html#Horror">Horror</a>
+<a href="novels.html#Adventure">Adventure</a>
 
 </div>
 
@@ -399,6 +416,7 @@ function googleTranslateElementInit() {
 
 <script src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
 
+<script src="ui.js" defer></script>
 </body>
 
 </html>

@@ -3,197 +3,146 @@ import {
     collection,
     getDocs
 } from "./firebase.js";
-console.log("novels.js loaded ✅");
+import { h, safeSrc } from "./utils.js";
+
 const novelsContainer = document.getElementById("novelsContainer");
 const searchInput = document.getElementById("searchInput");
 const genreButtons = document.querySelectorAll(".genre-btn");
 
 let allNovels = [];
 let currentGenre = "All";
-async function loadNovels() {
 
-    try {
+function emptyState(title, text) {
 
-        novelsContainer.innerHTML = "";
-
-        const snapshot = await getDocs(collection(db, "novels"));
-        allNovels = [];
-
-snapshot.forEach((doc) => {
-
-    allNovels.push({
-
-        id: doc.id,
-        ...doc.data()
-
-    });
-
-});
-        console.log("Documents Found:", snapshot.size);
-
-snapshot.forEach((doc) => {
-    console.log(doc.id, doc.data());
-});
-
-        if (snapshot.empty) {
-
-            novelsContainer.innerHTML = `
-                <div class="no-novels">
-                    <h2>No Novels Found 📚</h2>
-                    <p>No novels have been added yet.</p>
-                </div>
-            `;
-
-            return;
-        }
-
-        displayNovels(allNovels);
-
-    }
-
-    catch (error) {
-
-        console.error("Error Loading Novels:", error);
-
-        novelsContainer.innerHTML = `
-            <div class="no-novels">
-                <h2>Something went wrong 😢</h2>
-                <p>Please check the console.</p>
-            </div>
-        `;
-
-    }
+    return h("div", { class: "no-novels" },
+        h("h2", {}, title),
+        text ? h("p", {}, text) : null
+    );
 
 }
-function displayNovels(novels){
 
-    novelsContainer.innerHTML = "";
+function novelCard(novel) {
 
-    if(novels.length === 0){
+    const cover = h("img", {
+        src: safeSrc(novel.cover, "images/covers/placeholder.jpg"),
+        alt: (novel.title || "Novel") + " cover",
+        loading: "lazy"
+    });
 
-        novelsContainer.innerHTML = `
-            <div class="no-novels">
+    return h("div", { class: "novel-card" },
+        cover,
+        h("div", { class: "novel-info" },
+            h("span", { class: "genre" }, novel.genre || "Story"),
+            h("h3", {}, novel.title || "Untitled"),
+            h("div", { class: "novel-meta" },
+                h("span", {}, "📚 " + (novel.chapters || 0) + " Chapters"),
+                h("span", {}, "🟢 " + (novel.status || "Ongoing"))
+            ),
+            h("p", { class: "description" }, novel.description || ""),
+            h("a", {
+                href: "read.html?id=" + encodeURIComponent(novel.id),
+                class: "read-btn"
+            }, "Read Now")
+        )
+    );
 
-                <h2>No Novels Found 📚</h2>
+}
 
-            </div>
-        `;
+function displayNovels(novels) {
+
+    novelsContainer.replaceChildren();
+
+    if (novels.length === 0) {
+
+        novelsContainer.append(emptyState("No Novels Found 📚", "Try a different search or genre."));
 
         return;
 
     }
 
-    novels.forEach((novel)=>{
+    novels.forEach((novel) => novelsContainer.append(novelCard(novel)));
 
-        novelsContainer.innerHTML += `
+}
 
-        <div class="novel-card">
+// Search and genre filter work together
+function applyFilters() {
 
-            <img src="${novel.cover}">
+    const keyword = searchInput ? searchInput.value.toLowerCase().trim() : "";
 
-            <div class="novel-info">
+    const filtered = allNovels.filter((novel) => {
 
-                <span class="genre">
-                    ${novel.genre}
-                </span>
+        const genreOk = currentGenre === "All" || novel.genre === currentGenre;
 
-                <h3>${novel.title}</h3>
+        if (!genreOk) return false;
 
-                <div class="novel-meta">
+        if (!keyword) return true;
 
-                    <span>
-                        📚 ${novel.chapters} Chapters
-                    </span>
-
-                    <span>
-                        🟢 ${novel.status}
-                    </span>
-
-                </div>
-
-                <p class="description">
-                    ${novel.description}
-                </p>
-
-                <a href="read.html?id=${novel.id}"
-                   class="read-btn">
-
-                   Read Now
-
-                </a>
-
-            </div>
-
-        </div>
-
-        `;
+        return (
+            String(novel.title || "").toLowerCase().includes(keyword) ||
+            String(novel.genre || "").toLowerCase().includes(keyword) ||
+            String(novel.description || "").toLowerCase().includes(keyword)
+        );
 
     });
 
+    displayNovels(filtered);
+
 }
-loadNovels();
-// ===============================
-// Search
-// ===============================
 
-if(searchInput){
+async function loadNovels() {
 
-    searchInput.addEventListener("input", ()=>{
+    try {
 
-        const keyword = searchInput.value
-            .toLowerCase()
-            .trim();
+        novelsContainer.replaceChildren();
 
-        const filtered = allNovels.filter((novel)=>{
+        const snapshot = await getDocs(collection(db, "novels"));
 
-            const matchTitle =
-                novel.title.toLowerCase().includes(keyword);
+        allNovels = [];
 
-            const matchGenre =
-                novel.genre.toLowerCase().includes(keyword);
+        snapshot.forEach((doc) => {
 
-            const matchDescription =
-                novel.description.toLowerCase().includes(keyword);
-
-            return (
-                matchTitle ||
-                matchGenre ||
-                matchDescription
-            );
+            allNovels.push({ id: doc.id, ...doc.data() });
 
         });
 
-        displayNovels(filtered);
+        if (snapshot.empty) {
 
-    });
-
-}
-// ===============================
-// Genre Filter
-// ===============================
-
-genreButtons.forEach((button)=>{
-
-    button.onclick = ()=>{
-
-        const genre = button.dataset.genre;
-
-        if(genre === "All"){
-
-            displayNovels(allNovels);
+            novelsContainer.append(emptyState("No Novels Found 📚", "No novels have been added yet."));
 
             return;
 
         }
 
-        const filtered = allNovels.filter((novel)=>{
+        applyFilters();
 
-            return novel.genre === genre;
+    } catch (error) {
 
-        });
+        console.error("Error Loading Novels:", error);
 
-        displayNovels(filtered);
+        novelsContainer.replaceChildren(
+            emptyState("Something went wrong 😢", "The library could not be loaded. Please refresh and try again.")
+        );
 
-    };
+    }
+
+}
+
+loadNovels();
+
+if (searchInput) {
+
+    searchInput.addEventListener("input", applyFilters);
+
+}
+
+genreButtons.forEach((button) => {
+
+    button.addEventListener("click", () => {
+
+        currentGenre = button.dataset.genre || "All";
+
+        if (allNovels.length) applyFilters();
+
+    });
 
 });

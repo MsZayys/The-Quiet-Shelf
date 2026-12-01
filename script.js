@@ -4,7 +4,8 @@ import {
     signOut,
     db,
     doc,
-    getDoc
+    getDoc,
+    isAdminUser
 } from "./firebase.js";
 
 // Elements
@@ -28,19 +29,40 @@ const logoutLink = document.getElementById("logoutLink");
 // Dropdown
 // =======================
 
-accountBtn.addEventListener("click", (e) => {
+if (accountBtn && dropdownMenu) {
 
-    e.stopPropagation();
+    accountBtn.setAttribute("aria-haspopup", "true");
+    accountBtn.setAttribute("aria-expanded", "false");
 
-    dropdownMenu.classList.toggle("show");
+    accountBtn.addEventListener("click", (e) => {
 
-});
+        e.stopPropagation();
 
-document.addEventListener("click", () => {
+        const open = dropdownMenu.classList.toggle("show");
 
-    dropdownMenu.classList.remove("show");
+        accountBtn.setAttribute("aria-expanded", String(open));
 
-});
+    });
+
+    document.addEventListener("click", () => {
+
+        dropdownMenu.classList.remove("show");
+        accountBtn.setAttribute("aria-expanded", "false");
+
+    });
+
+    document.addEventListener("keydown", (e) => {
+
+        if (e.key === "Escape") {
+
+            dropdownMenu.classList.remove("show");
+            accountBtn.setAttribute("aria-expanded", "false");
+
+        }
+
+    });
+
+}
 
 // =======================
 // Login Status
@@ -80,13 +102,6 @@ onAuthStateChanged(auth, async (user) => {
                 avatar = data.avatar;
 
             }
-console.log("Avatar Path:", avatar);
-
-const navbarAvatar = document.getElementById("navbarAvatar");
-const dropdownAvatar = document.getElementById("dropdownAvatar");
-
-console.log("Navbar Element:", navbarAvatar);
-console.log("Dropdown Element:", dropdownAvatar);
         }
         
 
@@ -114,7 +129,7 @@ profileLink.style.display = "flex";
 libraryLink.style.display = "flex";
 bookmarkLink.style.display = "flex";
 logoutLink.style.display = "flex";
-        if(user.email==="littlezayys93@gmail.com"){
+        if(isAdminUser(user)){
 
             adminLink.style.display = "flex";
 
@@ -161,7 +176,7 @@ logoutLink.style.display = "none";
 // Logout
 // =======================
 
-logoutLink.addEventListener("click", (e) => {
+if (logoutLink) logoutLink.addEventListener("click", (e) => {
 
     e.preventDefault();
 

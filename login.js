@@ -1,9 +1,18 @@
 import {
   auth,
-  signInWithEmailAndPassword
+  signInWithEmailAndPassword,
+  isAdminUser
 } from "./firebase.js";
 
 const form = document.getElementById("loginForm");
+
+const FRIENDLY = {
+    "auth/invalid-credential": "Incorrect email or password.",
+    "auth/invalid-email": "Please enter a valid email address.",
+    "auth/user-disabled": "This account has been disabled.",
+    "auth/too-many-requests": "Too many attempts. Please wait a moment and try again.",
+    "auth/network-request-failed": "Network error. Check your connection and try again."
+};
 
 form.addEventListener("submit", async (e) => {
 
@@ -14,11 +23,11 @@ form.addEventListener("submit", async (e) => {
 
     try {
 
-      await signInWithEmailAndPassword(auth, email, password);
+      const cred = await signInWithEmailAndPassword(auth, email, password);
 
 alert("🎉 Login Successful!");
 
-if (email === "littleayys93@gmail.com") {
+if (isAdminUser(cred.user)) {
 
     window.location.href = "admin.html";
 
@@ -30,7 +39,7 @@ if (email === "littleayys93@gmail.com") {
 
     } catch (error) {
 
-        alert("Login failed: " + error.message);
+        alert("Login failed: " + (FRIENDLY[error.code] || error.message));
 
     }
 

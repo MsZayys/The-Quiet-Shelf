@@ -10,835 +10,971 @@ import {
     getDocs,
     addDoc,
     serverTimestamp,
-    updateDoc
+    updateDoc,
+    runTransaction,
+    isAdminUser
 } from "./firebase.js";
-
-// ===============================
-// Get Novel ID
-// ===============================
-
-const params = new URLSearchParams(window.location.search);
-const novelId = params.get("id");
+import { h, toast, confirmDialog, timeAgo, safeSrc, ratingAverage } from "./utils.js";
 
 // ===============================
 // Elements
 // ===============================
 
-const novelCover = document.getElementById("novelCover");
-const novelTitle = document.getElementById("novelTitle");
-const novelGenre = document.getElementById("novelGenre");
-const novelDescription = document.getElementById("novelDescription");
-const totalChapters = document.getElementById("totalChapters");
-const novelStatus = document.getElementById("novelStatus");
-const novelRating = document.getElementById("novelRating");
-const novelReads = document.getElementById("novelReads");
-const chapterContainer = document.getElementById("chapterContainer");
-const chapterTitle = document.getElementById("chapterTitle");
-const storyText = document.getElementById("storyText");
+const $ = (id) => document.getElementById(id);
 
-const prevBtn = document.getElementById("prevChapter");
-const nextBtn = document.getElementById("nextChapter");
+const params = new URLSearchParams(window.location.search);
+const novelId = params.get("id");
 
-const bookmarkBtn = document.getElementById("bookmarkBtn");
+const novelCover = $("novelCover");
+const novelTitle = $("novelTitle");
+const novelGenre = $("novelGenre");
+const novelDescription = $("novelDescription");
+const totalChapters = $("totalChapters");
+const novelStatus = $("novelStatus");
+const novelRating = $("novelRating");
+const novelReads = $("novelReads");
+const chapterContainer = $("chapterContainer");
+const chapterTitle = $("chapterTitle");
+const storyText = $("storyText");
+const storyArea = document.querySelector(".story-area");
 
-const increaseBtn = document.getElementById("increaseFont");
-const decreaseBtn = document.getElementById("decreaseFont");
-const darkModeBtn = document.getElementById("darkMode");
+const prevBtn = $("prevChapter");
+const nextBtn = $("nextChapter");
+const bookmarkBtn = $("bookmarkBtn");
+const increaseBtn = $("increaseFont");
+const decreaseBtn = $("decreaseFont");
+const darkModeBtn = $("darkMode");
+const lightBtn = $("themeLight");
+const sepiaBtn = $("themeSepia");
+const fullscreenBtn = $("fullscreenBtn");
 
 const stars = document.querySelectorAll(".star");
-const averageRating = document.getElementById("averageRating");
+const averageRating = $("averageRating");
+const ratingCount = $("ratingCount");
+const yourRating = $("yourRating");
 
-const commentInput = document.getElementById("commentInput");
-const postComment = document.getElementById("postComment");
-const commentsContainer = document.getElementById("commentsContainer");
+const commentInput = $("commentInput");
+const postComment = $("postComment");
+const commentsContainer = $("commentsContainer");
+const commentCount = $("commentCount");
+const progressBar = document.querySelector(".read-progress span");
 
 // ===============================
-// Variables
+// State
 // ===============================
 
 let chapterList = [];
 let currentChapter = 0;
-let fontSize = 18;
+let currentUser = null;
+let admin = false;
+let profileCache = null;
+let myRating = 0;
+let bookmarked = false;
+let novelData = null;
+let commentItems = [];
+let pendingScroll = null;
+let lastSave = 0;
+
+const MAX_COMMENT = 2000;
+
+// ===============================
+// Reading preferences (font size + theme)
+// ===============================
+
+let fontSize = Number(localStorage.getItem("qsFont")) || 18;
+
+function applyFont() {
+
+    fontSize = Math.min(30, Math.max(14, fontSize));
+    storyText.style.fontSize = fontSize + "px";
+    localStorage.setItem("qsFont", String(fontSize));
+
+}
+
+increaseBtn.onclick = () => { fontSize += 2; applyFont(); };
+decreaseBtn.onclick = () => { fontSize -= 2; applyFont(); };
+
+const THEMES = { light: lightBtn, sepia: sepiaBtn, dark: darkModeBtn };
+
+function applyTheme(theme) {
+
+    if (!THEMES[theme]) theme = "light";
+
+    document.body.classList.toggle("dark-mode", theme === "dark");
+    document.body.classList.toggle("sepia-mode", theme === "sepia");
+
+    Object.entries(THEMES).forEach(([name, btn]) => {
+
+        btn.setAttribute("aria-pressed", String(name === theme));
+        btn.classList.toggle("on", name === theme);
+
+    });
+
+    localStorage.setItem("qsTheme", theme);
+    // keep the legacy key in sync for anything that still reads it
+    localStorage.setItem("darkMode", String(theme === "dark"));
+
+}
+
+Object.entries(THEMES).forEach(([name, btn]) => { btn.onclick = () => applyTheme(name); });
+
+let savedTheme = localStorage.getItem("qsTheme");
+if (!savedTheme) savedTheme = localStorage.getItem("darkMode") === "true" ? "dark" : "light";
+applyTheme(savedTheme);
+applyFont();
+
+// Full screen (only shown where supported)
+if (document.fullscreenEnabled) {
+
+    fullscreenBtn.hidden = false;
+
+    fullscreenBtn.onclick = () => {
+
+        if (document.fullscreenElement) document.exitFullscreen();
+        else document.documentElement.requestFullscreen().catch(() => toast("Full screen is not available here.", "error"));
+
+    };
+
+    document.addEventListener("fullscreenchange", () => {
+
+        const on = !!document.fullscreenElement;
+        fullscreenBtn.textContent = on ? "🗗" : "⛶";
+        fullscreenBtn.setAttribute("aria-label", on ? "Exit full screen" : "Full screen");
+
+    });
+
+}
+
+// ===============================
+// Auth
+// ===============================
+
+let authReadyResolve;
+const authReady = new Promise((r) => { authReadyResolve = r; });
+let authSeen = false;
+
+checkLogin(async (user) => {
+
+    currentUser = user;
+    admin = isAdminUser(user);
+    profileCache = null;
+
+    if (!authSeen) {
+
+        authSeen = true;
+        authReadyResolve();
+        return;
+
+    }
+
+    // login state changed while reading (e.g. logout from the menu)
+    await refreshUserState();
+
+});
+
+async function refreshUserState() {
+
+    await Promise.all([loadRating(), refreshBookmark()]);
+    renderComments();
+
+}
 
 // ===============================
 // Load Novel
 // ===============================
 
-async function loadNovel(){
+function showNotFound(text) {
 
-    if(!novelId){
+    novelTitle.textContent = "Novel not found";
+    novelDescription.textContent = text;
+    chapterTitle.textContent = "";
+    storyText.replaceChildren(h("p", {}, text), h("p", {}, h("a", { href: "novels.html", class: "read-btn" }, "Browse novels")));
+    document.querySelectorAll(".reading-tools,.chapter-buttons,.rating-section,.comments-section,.translate-box").forEach((el) => { el.hidden = true; });
 
-        alert("Novel not found.");
-        return;
+}
 
-    }
+async function loadNovel() {
 
-    try{
+    if (!novelId) { showNotFound("No novel was selected."); return false; }
 
-        const snap = await getDoc(
-            doc(db,"novels",novelId)
-        );
+    try {
 
-        if(!snap.exists()){
+        const snap = await getDoc(doc(db, "novels", novelId));
 
-            alert("Novel not found.");
-            return;
-
-        }
+        if (!snap.exists()) { showNotFound("This novel could not be found. It may have been removed."); return false; }
 
         const novel = snap.data();
+        novelData = novel;
 
-        novelCover.src = novel.cover;
-        novelTitle.textContent = novel.title;
-        novelGenre.textContent = novel.genre;
-        novelDescription.textContent = novel.description;
-        totalChapters.textContent = novel.chapters;
-        novelStatus.textContent = "🟢 " + novel.status;
-        novelRating.textContent = novel.rating || "0.0";
-        novelReads.textContent = novel.reads || 0;
+        novelCover.src = safeSrc(novel.cover, "images/covers/placeholder.jpg");
+        novelCover.alt = (novel.title || "Novel") + " cover";
+        novelTitle.textContent = novel.title || "Untitled";
+        document.title = (novel.title || "Read Story") + " | The Quiet Shelf";
+        novelGenre.textContent = novel.genre || "";
+        novelDescription.textContent = novel.description || "";
+        totalChapters.textContent = novel.chapters || 0;
+        novelStatus.textContent = "🟢 " + (novel.status || "Ongoing");
+        novelRating.textContent = ratingAverage(novel).toFixed(1);
 
+        let reads = Number(novel.reads) || 0;
 
-        await updateDoc(
+        // count one read per browser session instead of one per page refresh
+        const key = "qsRead:" + novelId;
 
-    doc(db,"novels",novelId),
+        if (!sessionStorage.getItem(key)) {
 
-    {
-
-        reads:(novel.reads || 0) + 1
-
-    }
-
-);
-    }
-
-    catch(error){
-
-        console.log(error);
-
-    }
-
-}
-
-// ===============================
-// Load Chapters
-// ===============================
-
-async function loadChapters(){
-
-    chapterContainer.innerHTML = "";
-
-    chapterList = [];
-
-    const snapshot = await getDocs(
-
-        collection(
-            db,
-            "novels",
-            novelId,
-            "chapters"
-        )
-
-    );
-
-    snapshot.forEach((item)=>{
-
-        chapterList.push({
-
-            id:item.id,
-            ...item.data()
-
-        });
-
-    });
-
-    chapterList.sort(
-
-        (a,b)=>
-
-        Number(a.chapterNumber) -
-        Number(b.chapterNumber)
-
-    );
-
-    chapterList.forEach((chapter,index)=>{
-
-        const link = document.createElement("a");
-
-        link.href="#";
-
-        link.textContent =
-        `Chapter ${chapter.chapterNumber} — ${chapter.chapterTitle}`;
-
-        if(index===0){
-
-            link.classList.add("active");
+            sessionStorage.setItem(key, "1");
+            reads += 1;
+            updateDoc(doc(db, "novels", novelId), { reads }).catch(() => { /* reads counter is best-effort */ });
 
         }
 
-        link.onclick=(e)=>{
+        novelReads.textContent = reads;
 
-            e.preventDefault();
+        return true;
 
-            showChapter(index);
+    } catch (error) {
 
-        };
-
-        chapterContainer.appendChild(link);
-
-    });
-
-    if(chapterList.length>0){
-
-        showChapter(0);
-
-    }
-
-    else{
-
-        chapterTitle.textContent="No Chapters";
-
-        storyText.innerHTML=
-        "<p>No chapter uploaded yet.</p>";
+        console.error("Novel could not be loaded:", error);
+        showNotFound("The novel could not be loaded. Please try again.");
+        return false;
 
     }
 
 }
+
 // ===============================
-// Show Chapter
+// Chapters
 // ===============================
 
-function showChapter(index){
+async function loadChapters() {
+
+    chapterContainer.replaceChildren();
+    chapterList = [];
+
+    const snapshot = await getDocs(collection(db, "novels", novelId, "chapters"));
+
+    snapshot.forEach((item) => chapterList.push({ id: item.id, ...item.data() }));
+
+    chapterList.sort((a, b) => Number(a.chapterNumber) - Number(b.chapterNumber));
+
+    chapterList.forEach((chapter, index) => {
+
+        const link = h("a", { href: "#" }, `Chapter ${chapter.chapterNumber} — ${chapter.chapterTitle}`);
+
+        link.onclick = (e) => { e.preventDefault(); showChapter(index, { scroll: true }); };
+
+        chapterContainer.append(link);
+
+    });
+
+    if (!chapterList.length) {
+
+        chapterTitle.textContent = "No Chapters";
+        storyText.replaceChildren(h("p", {}, "No chapter uploaded yet."));
+        prevBtn.disabled = true;
+        nextBtn.disabled = true;
+
+    }
+
+}
+
+// Where should the reader start?  ?chapter=N, then saved progress.
+async function pickStart() {
+
+    const fromUrl = params.get("chapter");
+
+    if (fromUrl !== null && Number.isInteger(Number(fromUrl))) {
+
+        return { index: Number(fromUrl), scroll: null };
+
+    }
+
+    let saved = null;
+
+    if (currentUser) {
+
+        try {
+
+            const snap = await getDoc(doc(db, "users", currentUser.uid, "library", novelId));
+            if (snap.exists()) saved = snap.data();
+
+        } catch (e) { /* fall back to local progress */ }
+
+    }
+
+    if (!saved) {
+
+        try {
+
+            const local = JSON.parse(localStorage.getItem("continueReading") || "null");
+            if (local && local.novelId === novelId) saved = local;
+
+        } catch (e) { /* ignore corrupt value */ }
+
+    }
+
+    if (!saved) return { index: 0, scroll: null };
+
+    let index = Number.isInteger(saved.chapterIndex) ? saved.chapterIndex : 0;
+
+    // the chapter id is more reliable than the index if chapters were reordered
+    if (saved.chapterId) {
+
+        const byId = chapterList.findIndex((c) => c.id === saved.chapterId);
+        if (byId >= 0) index = byId;
+
+    }
+
+    return { index, scroll: typeof saved.scroll === "number" ? saved.scroll : null };
+
+}
+
+function renderStory(text) {
+
+    const lines = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+    storyText.replaceChildren(...lines.map((line) => h("p", {}, line)));
+
+    if (!lines.length) storyText.append(h("p", {}, "This chapter is empty."));
+
+}
+
+function showChapter(index, opts = {}) {
+
+    index = Math.min(Math.max(index, 0), chapterList.length - 1);
 
     currentChapter = index;
 
     const chapter = chapterList[index];
 
-    if(!chapter) return;
+    if (!chapter) return;
 
-    chapterTitle.textContent =
-    `Chapter ${chapter.chapterNumber} — ${chapter.chapterTitle}`;
+    chapterTitle.textContent = `Chapter ${chapter.chapterNumber} — ${chapter.chapterTitle}`;
 
-    storyText.innerHTML =
-    `<p>${chapter.story.replace(/\n/g,"<br>")}</p>`;
+    renderStory(chapter.story);
 
-    setActiveChapter();
+    document.querySelectorAll("#chapterContainer a").forEach((a, i) => a.classList.toggle("active", i === index));
 
-    updateButtons();
+    prevBtn.disabled = index === 0;
+    nextBtn.disabled = index === chapterList.length - 1;
 
-    saveProgress();
+    if (opts.scroll) storyArea.scrollIntoView({ behavior: "smooth", block: "start" });
 
-}
+    if (typeof opts.restoreScroll === "number") pendingScroll = opts.restoreScroll;
 
-// ===============================
-// Active Chapter
-// ===============================
-
-function setActiveChapter(){
-
-    document
-    .querySelectorAll("#chapterContainer a")
-    .forEach((a,i)=>{
-
-        a.classList.toggle(
-            "active",
-            i===currentChapter
-        );
-
-    });
+    updateProgress();
+    saveProgress(true);
 
 }
 
+prevBtn.onclick = () => { if (currentChapter > 0) showChapter(currentChapter - 1, { scroll: true }); };
+nextBtn.onclick = () => { if (currentChapter < chapterList.length - 1) showChapter(currentChapter + 1, { scroll: true }); };
+
+// keyboard: left/right arrows (not while typing)
+document.addEventListener("keydown", (e) => {
+
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === "ArrowLeft") prevBtn.click();
+    if (e.key === "ArrowRight") nextBtn.click();
+
+});
+
 // ===============================
-// Previous / Next Buttons
+// Reading progress (bar + saved position)
 // ===============================
 
-function updateButtons(){
+function storyFraction() {
 
-    prevBtn.disabled =
-    currentChapter===0;
+    if (!storyArea) return 0;
 
-    nextBtn.disabled =
-    currentChapter===chapterList.length-1;
+    const rect = storyArea.getBoundingClientRect();
+    const total = rect.height - window.innerHeight * 0.6;
+
+    if (total <= 0) return 1;
+
+    return Math.min(1, Math.max(0, (-rect.top + window.innerHeight * 0.2) / total));
 
 }
 
-prevBtn.onclick=()=>{
+function updateProgress() {
 
-    if(currentChapter>0){
+    if (progressBar) progressBar.style.width = (storyFraction() * 100) + "%";
 
-        showChapter(currentChapter-1);
+}
 
-    }
+function saveProgress(force) {
 
-};
+    if (!chapterList[currentChapter] || !novelData) return;
 
-nextBtn.onclick=()=>{
+    const now = Date.now();
 
-    if(currentChapter<chapterList.length-1){
+    if (!force && now - lastSave < 2500) return;
 
-        showChapter(currentChapter+1);
+    lastSave = now;
 
-    }
+    const chapter = chapterList[currentChapter];
 
-};
+    const progress = {
 
-// ===============================
-// Save Reading Progress
-// ===============================
-
-function saveProgress(){
-
-    if(!chapterList[currentChapter]) return;
-
-    const progress={
-
-        novelId:novelId,
-        title:novelTitle.textContent,
-        cover:novelCover.src,
-
-        chapterIndex:currentChapter,
-        
-        chapterId: chapterList[currentChapter].id,
-
-        chapterNumber:
-        chapterList[currentChapter].chapterNumber,
-
-        chapterTitle:
-        chapterList[currentChapter].chapterTitle
+        novelId: novelId,
+        title: novelTitle.textContent,
+        cover: novelData.cover || novelCover.getAttribute("src") || "",
+        chapterIndex: currentChapter,
+        chapterId: chapter.id,
+        chapterNumber: chapter.chapterNumber,
+        chapterTitle: chapter.chapterTitle,
+        scroll: Number(storyFraction().toFixed(3))
 
     };
 
-    localStorage.setItem(
+    try { localStorage.setItem("continueReading", JSON.stringify(progress)); } catch (e) { /* storage full/blocked */ }
 
-        "continueReading",
+    if (currentUser) {
 
-        JSON.stringify(progress)
+        setDoc(doc(db, "users", currentUser.uid, "library", novelId), progress)
+            .catch((e) => console.warn("Progress could not be saved:", e));
 
-    );
-
-    checkLogin(async(user)=>{
-
-        if(!user) return;
-
-        await setDoc(
-
-            doc(
-                db,
-                "users",
-                user.uid,
-                "library",
-                novelId
-            ),
-
-            progress
-
-        );
-
-    });
+    }
 
 }
 
+window.addEventListener("scroll", () => { updateProgress(); saveProgress(false); }, { passive: true });
+window.addEventListener("resize", updateProgress);
+window.addEventListener("pagehide", () => saveProgress(true));
+
 // ===============================
-// Bookmark
+// Bookmark (toggle)
 // ===============================
 
-if(bookmarkBtn){
+function paintBookmark() {
 
-bookmarkBtn.onclick=()=>{
+    bookmarkBtn.textContent = bookmarked ? "💔 Remove bookmark" : "❤️ Bookmark";
+    bookmarkBtn.setAttribute("aria-pressed", String(bookmarked));
 
-    checkLogin(async(user)=>{
+}
 
-        if(!user){
+async function refreshBookmark() {
 
-            alert("Please login first.");
-            return;
+    bookmarked = false;
+
+    if (currentUser) {
+
+        try {
+
+            const snap = await getDoc(doc(db, "users", currentUser.uid, "bookmarks", novelId));
+            bookmarked = snap.exists();
+
+        } catch (e) { /* leave as not bookmarked */ }
+
+    }
+
+    paintBookmark();
+
+}
+
+bookmarkBtn.onclick = async () => {
+
+    if (!currentUser) { toast("Please log in to bookmark this novel.", "error"); return; }
+
+    const ref = doc(db, "users", currentUser.uid, "bookmarks", novelId);
+
+    try {
+
+        if (bookmarked) {
+
+            await deleteDoc(ref);
+            bookmarked = false;
+            toast("Bookmark removed.", "success");
+
+        } else {
+
+            await setDoc(ref, {
+                novelId: novelId,
+                title: novelTitle.textContent,
+                cover: (novelData && novelData.cover) || "",
+                chapter: currentChapter
+            });
+            bookmarked = true;
+            toast("Bookmarked ❤️", "success");
 
         }
 
-        await setDoc(
+        paintBookmark();
 
-            doc(
-                db,
-                "users",
-                user.uid,
-                "bookmarks",
-                novelId
-            ),
+    } catch (error) {
 
-            {
+        console.error(error);
+        toast("Could not update your bookmark. Please try again.", "error");
 
-                novelId:novelId,
+    }
 
-                title:novelTitle.textContent,
+};
 
-                cover:novelCover.src,
+// ===============================
+// Ratings (one rating per user: document id = user id)
+// ===============================
 
-                chapter:currentChapter
+function paintStars(value) {
 
-            }
+    stars.forEach((s, index) => {
 
-        );
+        const on = index < value;
 
-        alert("Bookmarked ❤️");
+        s.classList.toggle("fa-solid", on);
+        s.classList.toggle("active", on);
+        s.classList.toggle("fa-regular", !on);
 
     });
 
-};
-
-}
-// ===============================
-// Font Size Controls
-// ===============================
-
-if(increaseBtn){
-
-increaseBtn.onclick = ()=>{
-
-    fontSize += 2;
-
-    storyText.style.fontSize =
-    fontSize + "px";
-
-};
-
 }
 
+async function loadRating() {
 
-if(decreaseBtn){
-
-decreaseBtn.onclick = ()=>{
-
-    if(fontSize > 12){
-
-        fontSize -= 2;
-
-        storyText.style.fontSize =
-        fontSize + "px";
-
-    }
-
-};
-
-}
-
-
-if(darkModeBtn){
-
-darkModeBtn.onclick = ()=>{
-
-    document.body.classList.toggle("dark-mode");
-
-    if(document.body.classList.contains("dark-mode")){
-
-        darkModeBtn.innerHTML = "☀️";
-
-    }else{
-
-        darkModeBtn.innerHTML = "🌙";
-
-    }
-
-    localStorage.setItem(
-        "darkMode",
-        document.body.classList.contains("dark-mode")
-    );
-
-};
-
-}
-
-// Load Saved Dark Mode
-
-if(localStorage.getItem("darkMode") === "true"){
-
-    document.body.classList.add("dark-mode");
-
-    darkModeBtn.innerHTML = "☀️";
-
-}else{
-
-    darkModeBtn.innerHTML = "🌙";
-
-}
-
-
-// ===============================
-// Comments
-// ===============================
-
-
-async function loadComments(){
-
-    if(!commentsContainer) return;
-
-
-    commentsContainer.innerHTML="";
-
-
-    const snapshot = await getDocs(
-
-        collection(
-            db,
-            "novels",
-            novelId,
-            "comments"
-        )
-
-    );
-
-
-    snapshot.forEach((item)=>{
-    const commentId = item.id;
-
-
-        const comment =
-        item.data();
-               let time = "Just now";
-
-if (comment.createdAt) {
-
-    const date = comment.createdAt.toDate();
-
-    const diff = Math.floor((Date.now() - date.getTime()) / 1000);
-
-    if (diff < 60) {
-
-        time = "Just now";
-
-    } else if (diff < 3600) {
-
-        time = Math.floor(diff / 60) + " min ago";
-
-    } else if (diff < 86400) {
-
-        time = Math.floor(diff / 3600) + " hr ago";
-
-    } else {
-
-        time = Math.floor(diff / 86400) + " days ago";
-
-    }
-
-}
-
-        const div =
-        document.createElement("div");
-
-
-       div.className = "comment-card";
-
-
-div.innerHTML = `
-
-<div class="comment-user">
-
-    <img
-        class="comment-avatar"
-        src="${comment.avatar || "images/default-user.png"}"
-    >
-
-    <div class="comment-info">
-
-        <div class="comment-top">
-
-            <h4>${comment.name || "Reader"}</h4>
-
-            ${
-                auth.currentUser &&
-                auth.currentUser.uid === comment.userId
-                ?
-                `<i class="fa-solid fa-trash delete-comment"
-                    data-id="${commentId}">
-                </i>`
-                :
-                ""
-            }
-
-        </div>
-
-        <span class="comment-time">${time}</span>
-
-        <p>${comment.text}</p>
-
-    </div>
-
-</div>
-
-`;
-const deleteBtn =
-div.querySelector(".delete-comment");
-
-if(deleteBtn){
-
-    deleteBtn.onclick = async()=>{
-
-        if(!confirm("Delete this comment?"))
-        return;
-
-        await deleteDoc(
-
-            doc(
-                db,
-                "novels",
-                novelId,
-                "comments",
-                deleteBtn.dataset.id
-            )
-
-        );
-
-        loadComments();
-
-    };
-
-}
-
-
-        commentsContainer.appendChild(div);
-
-
-    });
-
-
-}
-
-// ===============================
-// Rating System
-// ===============================
-
-async function loadRating(){
-
-    const snapshot = await getDocs(
-
-        collection(
-            db,
-            "novels",
-            novelId,
-            "ratings"
-        )
-
-    );
+    const snapshot = await getDocs(collection(db, "novels", novelId, "ratings"));
 
     let total = 0;
     let count = 0;
 
-    snapshot.forEach((item)=>{
+    myRating = 0;
 
-        total += item.data().rating;
-        count++;
+    snapshot.forEach((item) => {
+
+        const data = item.data();
+        const value = Number(data.rating);
+
+        if (value >= 1 && value <= 5) {
+
+            total += value;
+            count++;
+
+            if (currentUser && item.id === currentUser.uid) myRating = value;
+
+        }
 
     });
 
-    if(count > 0){
+    const avg = count ? total / count : 0;
 
-        averageRating.textContent =
-        (total / count).toFixed(1);
+    averageRating.textContent = avg.toFixed(1);
+    ratingCount.textContent = count;
+    novelRating.textContent = avg.toFixed(1);
 
-    }else{
+    paintStars(myRating);
 
-        averageRating.textContent = "0.0";
+    yourRating.textContent = !currentUser
+        ? "Log in to rate this novel."
+        : myRating
+            ? `Your rating: ${myRating} ★ (click a star to change it)`
+            : "Click a star to rate.";
 
-    }
+    return { avg, count };
 
 }
 
-stars.forEach((star)=>{
+stars.forEach((star) => {
 
-    star.onclick = ()=>{
+    star.setAttribute("role", "button");
+    star.setAttribute("tabindex", "0");
+    star.setAttribute("aria-label", star.dataset.value + " star" + (star.dataset.value === "1" ? "" : "s"));
 
-        checkLogin(async(user)=>{
+    const rate = async () => {
 
-            if(!user){
+        if (!currentUser) { toast("Please log in to rate this novel.", "error"); return; }
 
-                alert("Please login first.");
-                return;
+        const value = Number(star.dataset.value);
 
-            }
+        if (value === myRating) { toast("That is already your rating.", "info"); return; }
 
-            const value =
-            Number(star.dataset.value);
+        const novelRef = doc(db, "novels", novelId);
+        const ratingRef = doc(db, "novels", novelId, "ratings", currentUser.uid);
 
-            stars.forEach((s,index)=>{
+        try {
 
-                if(index < value){
+            // One atomic write: your rating document + the novel's summary.
+            // The security rules only accept the summary change if it matches
+            // exactly this rating, so readers cannot edit the totals directly.
+            await runTransaction(db, async (tx) => {
 
-                    s.classList.remove("fa-regular");
-                    s.classList.add("fa-solid","active");
+                const novelSnap = await tx.get(novelRef);
+                const ratingSnap = await tx.get(ratingRef);
+                const n = novelSnap.data() || {};
 
-                }else{
+                if (typeof n.ratingSum !== "number" || !Number.isInteger(n.ratingCount)) {
 
-                    s.classList.remove("fa-solid","active");
-                    s.classList.add("fa-regular");
+                    throw new Error("summary-missing");
+
+                }
+
+                const payload = { rating: value, userId: currentUser.uid, updatedAt: serverTimestamp() };
+
+                if (ratingSnap.exists()) {
+
+                    tx.set(ratingRef, payload);
+                    tx.update(novelRef, { ratingSum: n.ratingSum - Number(ratingSnap.data().rating) + value, ratingCount: n.ratingCount });
+
+                } else {
+
+                    tx.set(ratingRef, payload);
+                    tx.update(novelRef, { ratingSum: n.ratingSum + value, ratingCount: n.ratingCount + 1 });
 
                 }
 
             });
 
-            await setDoc(
+            await loadRating();
 
-                doc(
-                    db,
-                    "novels",
-                    novelId,
-                    "ratings",
-                    user.uid
-                ),
+            toast("Rating saved.", "success");
 
-                {
-    rating: value,
-    userId: user.uid
-}
+        } catch (error) {
 
+            if (error.message === "summary-missing") console.warn("Rating summary missing for this novel; ask the admin to open the admin panel once.");
+            else console.error(error);
+
+            toast(
+                error.message === "summary-missing"
+                    ? "Ratings for this novel are being set up. Please try again later."
+                    : "Your rating could not be saved. Please try again.",
+                "error"
             );
-               const ratingSnap = await getDocs(
 
-    collection(db,"novels",novelId,"ratings")
-
-);
-
-let total = 0;
-
-let count = 0;
-
-ratingSnap.forEach((item)=>{
-
-    total += item.data().rating;
-
-    count++;
-
-});
-
-await updateDoc(
-
-    doc(db,"novels",novelId),
-
-    {
-
-        rating:(total/count).toFixed(1),
-
-        ratingCount:count
-
-    }
-
-);
-novelRating.textContent = (total / count).toFixed(1);
-averageRating.textContent = (total / count).toFixed(1);
-            loadRating();
-
-        });
+        }
 
     };
 
+    star.onclick = rate;
+    star.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); rate(); } };
+
 });
-// Add Comment
 
-if(postComment){
+// ===============================
+// Comments (threaded, editable)
+// ===============================
 
+async function getProfile() {
 
-postComment.onclick = ()=>{
+    if (profileCache) return profileCache;
 
+    let name = "Reader";
+    let avatar = "images/default-user.png";
 
-checkLogin(async(user)=>{
+    try {
 
+        const snap = await getDoc(doc(db, "users", currentUser.uid));
 
-    if(!user){
+        if (snap.exists()) {
 
-        alert(
-        "Please login to comment."
-        );
+            const p = snap.data();
+            name = p.name || name;
+            avatar = p.avatar || avatar;
 
-        return;
+        }
 
-    }
+    } catch (e) { /* use defaults */ }
 
+    profileCache = { name, avatar };
 
-    const text =
-    commentInput.value.trim();
+    return profileCache;
 
-
-    if(!text){
-
-        alert(
-        "Write a comment first."
-        );
-
-        return;
-
-    }
-
-
-const profileSnap = await getDoc(
-    doc(db, "users", user.uid)
-);
-
-let userName = "Reader";
-let userAvatar = "images/default-user.png";
-
-if (profileSnap.exists()) {
-
-    const profile = profileSnap.data();
-
-    userName = profile.name || "Reader";
-    userAvatar = profile.avatar || "images/default-user.png";
 }
 
-await addDoc(
+async function loadComments() {
 
-    collection(
-        db,
-        "novels",
-        novelId,
-        "comments"
-    ),
+    const snapshot = await getDocs(collection(db, "novels", novelId, "comments"));
 
-    {
+    commentItems = [];
 
-        text: text,
+    snapshot.forEach((item) => commentItems.push({ id: item.id, ...item.data() }));
 
-        name: userName,
+    renderComments();
 
-        avatar: userAvatar,
+}
 
-        userId: user.uid,
+function millis(c) {
 
+    return c.createdAt && typeof c.createdAt.toDate === "function" ? c.createdAt.toDate().getTime() : Date.now();
+
+}
+
+function renderComments() {
+
+    commentsContainer.replaceChildren();
+
+    const ids = new Set(commentItems.map((c) => c.id));
+    const tops = commentItems.filter((c) => !c.parentId).sort((a, b) => millis(b) - millis(a));
+    // replies whose parent was deleted are hidden
+    const replies = commentItems.filter((c) => c.parentId && ids.has(c.parentId)).sort((a, b) => millis(a) - millis(b));
+
+    commentCount.textContent = commentItems.length ? `(${tops.length + replies.length})` : "";
+
+    if (!tops.length) {
+
+        commentsContainer.append(h("p", { class: "no-comments" }, "No comments yet. Be the first to share your thoughts."));
+        return;
+
+    }
+
+    tops.forEach((c) => {
+
+        const card = buildComment(c, false);
+        const kids = replies.filter((r) => r.parentId === c.id);
+
+        if (kids.length) card.querySelector(".comment-info").append(h("div", { class: "replies" }, kids.map((r) => buildComment(r, true))));
+
+        commentsContainer.append(card);
+
+    });
+
+}
+
+function buildComment(c, isReply) {
+
+    const mine = !!currentUser && currentUser.uid === c.userId;
+    const textEl = h("p", { class: "comment-text" }, c.text || "");
+    const info = h("div", { class: "comment-info" });
+    const actions = h("div", { class: "comment-actions" });
+
+    const avatar = h("img", { class: "comment-avatar", src: safeSrc(c.avatar), alt: "" });
+
+    if (currentUser && !isReply) {
+
+        actions.append(h("button", { type: "button", class: "link-btn", onclick: () => openReply(c, info) }, "Reply"));
+
+    }
+
+    if (mine) {
+
+        actions.append(h("button", { type: "button", class: "link-btn", onclick: () => openEdit(c, textEl, actions) }, "Edit"));
+
+    }
+
+    if (mine || admin) {
+
+        actions.append(h("button", {
+            type: "button",
+            class: "link-btn danger",
+            onclick: () => removeComment(c)
+        }, !mine && admin ? "Delete (moderator)" : "Delete"));
+
+    }
+
+    info.append(
+        h("div", { class: "comment-top" },
+            h("h4", {}, c.name || "Reader"),
+            admin && !mine ? h("span", { class: "mod-tag" }, "moderating") : null
+        ),
+        h("span", { class: "comment-time" }, timeAgo(c.createdAt) + (c.editedAt ? " · edited" : "")),
+        textEl,
+        actions
+    );
+
+    return h("div", { class: "comment-card" + (isReply ? " reply" : "") }, h("div", { class: "comment-user" }, avatar, info));
+
+}
+
+function validText(text) {
+
+    if (!text) { toast("Write something first.", "error"); return false; }
+    if (text.length > MAX_COMMENT) { toast(`Comments can be up to ${MAX_COMMENT} characters.`, "error"); return false; }
+    return true;
+
+}
+
+async function addComment(text, parentId) {
+
+    const profile = await getProfile();
+
+    const data = {
+        text,
+        name: profile.name,
+        avatar: profile.avatar,
+        userId: currentUser.uid,
         createdAt: serverTimestamp()
+    };
+
+    if (parentId) data.parentId = parentId;
+
+    await addDoc(collection(db, "novels", novelId, "comments"), data);
+
+}
+
+function openReply(c, info) {
+
+    const existing = info.querySelector(":scope > .reply-box");
+
+    if (existing) { existing.remove(); return; }
+
+    const ta = h("textarea", { placeholder: "Write a reply...", maxlength: String(MAX_COMMENT), "aria-label": "Reply" });
+
+    const box = h("div", { class: "reply-box" }, ta,
+        h("div", { class: "edit-actions" },
+            h("button", { type: "button", class: "qs-btn primary", onclick: async (e) => {
+
+                const text = ta.value.trim();
+                if (!validText(text)) return;
+                e.target.disabled = true;
+
+                try { await addComment(text, c.id); await loadComments(); toast("Reply posted.", "success"); }
+                catch (error) { console.error(error); toast("Your reply could not be posted. Please try again.", "error"); e.target.disabled = false; }
+
+            } }, "Post reply"),
+            h("button", { type: "button", class: "qs-btn ghost", onclick: () => box.remove() }, "Cancel")));
+
+    info.querySelector(".comment-actions").after(box);
+    ta.focus();
+
+}
+
+function openEdit(c, textEl, actions) {
+
+    const ta = h("textarea", { maxlength: String(MAX_COMMENT), "aria-label": "Edit comment" });
+    ta.value = c.text || "";
+
+    const box = h("div", { class: "reply-box" }, ta,
+        h("div", { class: "edit-actions" },
+            h("button", { type: "button", class: "qs-btn primary", onclick: async (e) => {
+
+                const text = ta.value.trim();
+                if (!validText(text)) return;
+                e.target.disabled = true;
+
+                try {
+
+                    await updateDoc(doc(db, "novels", novelId, "comments", c.id), { text, editedAt: serverTimestamp() });
+                    await loadComments();
+                    toast("Comment updated.", "success");
+
+                } catch (error) { console.error(error); toast("Could not save your edit. Please try again.", "error"); e.target.disabled = false; }
+
+            } }, "Save"),
+            h("button", { type: "button", class: "qs-btn ghost", onclick: () => { box.remove(); textEl.hidden = false; actions.hidden = false; } }, "Cancel")));
+
+    textEl.hidden = true;
+    actions.hidden = true;
+    actions.after(box);
+    ta.focus();
+
+}
+
+async function removeComment(c) {
+
+    const ok = await confirmDialog({
+        title: "Delete this comment?",
+        message: c.parentId ? "This reply will be removed permanently." : "This comment and any replies to it will be removed.",
+        confirmText: "Delete"
+    });
+
+    if (!ok) return;
+
+    try {
+
+        await deleteDoc(doc(db, "novels", novelId, "comments", c.id));
+
+        // only moderators may remove other people's replies; the owner's own replies are removed too
+        if (!c.parentId) {
+
+            for (const r of commentItems.filter((x) => x.parentId === c.id && (admin || x.userId === currentUser.uid))) {
+
+                await deleteDoc(doc(db, "novels", novelId, "comments", r.id)).catch(() => {});
+
+            }
+
+        }
+
+        await loadComments();
+        toast("Comment deleted.", "success");
+
+    } catch (error) {
+
+        console.error(error);
+        toast("The comment could not be deleted.", "error");
 
     }
 
-);
+}
 
+if (commentInput) commentInput.setAttribute("maxlength", String(MAX_COMMENT));
 
-    commentInput.value="";
+if (postComment) {
 
+    postComment.onclick = async () => {
 
-    loadComments();
+        if (!currentUser) { toast("Please log in to comment.", "error"); return; }
 
+        const text = commentInput.value.trim();
 
-});
+        if (!validText(text)) return;
 
+        postComment.disabled = true;
 
-};
+        try {
 
+            await addComment(text, null);
+            commentInput.value = "";
+            await loadComments();
+            toast("Comment posted.", "success");
+
+        } catch (error) {
+
+            console.error(error);
+            toast("Your comment could not be posted. Please try again.", "error");
+
+        } finally {
+
+            postComment.disabled = false;
+
+        }
+
+    };
 
 }
 
-
 // ===============================
-// Start Website
+// Start
 // ===============================
 
+async function start() {
 
-async function start(){
+    await authReady;
 
-    await loadNovel();
+    const ok = await loadNovel();
 
-    await loadChapters();
+    if (!ok) return;
 
-    await loadComments();
+    try {
 
+        await loadChapters();
+
+    } catch (error) {
+
+        console.error(error);
+        toast("Chapters could not be loaded.", "error");
+
+    }
+
+    if (chapterList.length) {
+
+        const start = await pickStart();
+
+        showChapter(start.index, { restoreScroll: start.scroll });
+
+        if (start.scroll && start.scroll > 0.02) {
+
+            // jump back to where the reader stopped
+            setTimeout(() => {
+
+                const rect = storyArea.getBoundingClientRect();
+                const total = rect.height - window.innerHeight * 0.6;
+                window.scrollTo({ top: window.scrollY + rect.top + start.scroll * Math.max(total, 0) - window.innerHeight * 0.2, behavior: "auto" });
+
+            }, 250);
+
+        }
+
+    }
+
+    await Promise.all([loadRating().catch(console.error), refreshBookmark(), loadComments().catch(console.error)]);
 
 }
-
 
 start();
-await loadRating();

@@ -46,11 +46,15 @@ auth.onAuthStateChanged(async(user)=>{
         const data =
         profileSnap.data();
 
-        profileName.textContent =
-        data.name;
+        if(data.name){
 
-        nameInput.value =
-        data.name;
+            profileName.textContent =
+            data.name;
+
+            nameInput.value =
+            data.name;
+
+        }
 
         if(data.avatar){
 
@@ -59,6 +63,15 @@ auth.onAuthStateChanged(async(user)=>{
 
             selectedAvatarPath =
             data.avatar;
+
+            avatars.forEach((a)=>{
+
+                a.classList.toggle(
+                    "active",
+                    a.getAttribute("src") === data.avatar
+                );
+
+            });
 
         }
 
@@ -100,7 +113,7 @@ saveProfile.onclick = async ()=>{
 
     if(!user) return;
 
-    const name = nameInput.value.trim();
+    const name = nameInput.value.trim().slice(0,60);
 
     if(name===""){
 

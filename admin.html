@@ -5,8 +5,12 @@
 
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
 
     <title>The Quiet Shelf | Admin Panel</title>
+    <link rel="icon" href="images/favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="images/favicon.ico" sizes="any">
+    <link rel="apple-touch-icon" href="images/favicon-180.png">
 
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -16,14 +20,15 @@
 
     <!-- Font Awesome -->
     <link rel="stylesheet"
-        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css">
+        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
 
     <!-- CSS -->
     <link rel="stylesheet" href="admin.css">
+    <link rel="stylesheet" href="kit.css">
 
 </head>
 
-<body>
+<body class="auth-pending">
 
 <div class="admin">
 
@@ -39,19 +44,25 @@
     <ul>
 
         <li id="dashboardBtn" class="active">
-            <i class="fa-solid fa-house"></i>
-            Dashboard
+            <a href="#top"><i class="fa-solid fa-house"></i>
+            Dashboard</a>
         </li>
 
-        
-        
+        <li><a href="#addNovel"><i class="fa-solid fa-book-medical"></i> Add novel</a></li>
+        <li><a href="#allNovels"><i class="fa-solid fa-layer-group"></i> All novels</a></li>
+        <li><a href="#addChapter"><i class="fa-solid fa-file-pen"></i> Chapters</a></li>
+        <li><a href="#moderation"><i class="fa-solid fa-comments"></i> Comments</a></li>
 
     </ul>
+
+    <div class="side-foot">
+        <ul><li><a href="index.html"><i class="fa-solid fa-arrow-left"></i> Back to site</a></li></ul>
+    </div>
 
 </aside>
     <!-- Main Content -->
 
-    <main class="main-content">
+    <main class="main-content" id="top">
 
         <div class="top-bar">
 
@@ -71,6 +82,8 @@
 
             <div class="card">
 
+                <div class="card-icon"><i class="fa-solid fa-book"></i></div>
+
                 <h3>Total Novels</h3>
 
                 <span id="totalNovels">0</span>
@@ -78,6 +91,8 @@
             </div>
 
             <div class="card">
+
+                <div class="card-icon"><i class="fa-solid fa-file-lines"></i></div>
 
                 <h3>Total Chapters</h3>
 
@@ -87,6 +102,8 @@
 
             <div class="card">
 
+                <div class="card-icon"><i class="fa-solid fa-eye"></i></div>
+
                 <h3>Total Readers</h3>
 
                 <span id="totalReaders">0</span>
@@ -95,18 +112,21 @@
 
             <div class="card">
 
-                <h3>Featured Books</h3>
+                <div class="card-icon"><i class="fa-solid fa-circle-check"></i></div>
+
+                <h3>Completed Novels</h3>
 
                 <span id="featuredBooks">0</span>
 
             </div>
 
         </div>
-            <!-- =========================
+
+    <!-- =========================
          ADD NEW NOVEL
     ========================== -->
 
-    <section class="admin-section">
+    <section class="admin-section" id="addNovel">
 
         <h2>Add New Novel</h2>
 
@@ -154,17 +174,34 @@
                 required
             ></textarea>
 
-            <input
-                type="text"
-                id="novelCover"
-                placeholder="Cover Image Path (images/covers/book1.jpg)"
-                required
-            >
+            <div class="cover-field">
+
+                <div class="cover-preview" id="coverPreview"><i class="fa-regular fa-image"></i></div>
+
+                <div class="cover-inputs">
+
+                    <label class="file-btn">
+                        <i class="fa-solid fa-upload"></i> Upload cover image
+                        <input type="file" id="novelCoverFile" accept="image/png,image/jpeg,image/webp">
+                    </label>
+
+                    <input
+                        type="text"
+                        id="novelCover"
+                        placeholder="…or type an image path (images/covers/book1.jpg)"
+                    >
+
+                    <small>Uploaded covers are resized automatically (max 800×1200).</small>
+
+                </div>
+
+            </div>
 
             <input
                 type="number"
                 id="novelChapters"
                 placeholder="Total Chapters"
+                min="0"
                 required
             >
 
@@ -185,12 +222,30 @@
     </section>
 
     <!-- =========================
-         ADD CHAPTER
+         ALL NOVELS (edit / delete)
     ========================== -->
 
-    <section class="admin-section">
+    <section class="admin-section" id="allNovels">
 
-        <h2>Add Chapter</h2>
+    <h2>All Novels</h2>
+
+    <div class="list-tools">
+        <button type="button" id="recalcRatings" class="btn-soft" title="Rebuild every novel's rating total from the individual ratings">Recalculate ratings</button>
+    </div>
+
+    <input type="search" id="novelSearch" class="list-search" placeholder="Search novels by title or genre…" aria-label="Search novels">
+
+    <div id="novelsList"></div>
+
+</section>
+
+    <!-- =========================
+         CHAPTERS (add / edit / delete)
+    ========================== -->
+
+    <section class="admin-section" id="addChapter">
+
+        <h2>Chapters</h2>
 
         <form id="chapterForm">
 
@@ -229,19 +284,36 @@
 
         </form>
 
+        <h3 class="sub-title" id="chaptersHeading">Chapters of the selected novel</h3>
+
+        <div id="chaptersList" class="manage-list"></div>
+
     </section>
-     <section class="admin-section">
 
-    <h2>All Novels</h2>
+    <!-- =========================
+         COMMENT MODERATION
+    ========================== -->
 
-    <div id="novelsList"></div>
+    <section class="admin-section" id="moderation">
 
-</section>
+        <h2>Comment Moderation</h2>
+
+        <select id="modNovelSelect" aria-label="Choose a novel">
+
+            <option value="">Select novel to review comments</option>
+
+        </select>
+
+        <div id="commentsList" class="manage-list"></div>
+
+    </section>
+
     </main>
 
 </div>
 
 <script type="module" src="admin.js"></script>
+<script src="ui.js" defer></script>
 
 </body>
 

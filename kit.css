@@ -1,0 +1,20 @@
+/* Shared toast + modal styles (used by read.html and admin.html) */
+.qs-toast-wrap{position:fixed;right:22px;bottom:22px;z-index:100000;display:flex;flex-direction:column;gap:10px;max-width:min(380px,calc(100vw - 32px))}
+.qs-toast{padding:14px 20px;border-radius:16px;font:500 14.5px/1.5 'Poppins',system-ui,sans-serif;color:#fff;background:#493628;box-shadow:0 20px 40px -16px rgba(42,30,22,.7);opacity:0;transform:translateY(14px);transition:opacity .35s,transform .35s cubic-bezier(.22,.61,.36,1)}
+.qs-toast.show{opacity:1;transform:none}
+.qs-toast.success{background:linear-gradient(135deg,#5E7F4F,#46663A)}
+.qs-toast.error{background:linear-gradient(135deg,#B4424F,#8F2F3B)}
+.qs-modal-overlay{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(42,30,22,.55);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);animation:qsFade .25s ease both;overflow-y:auto}
+.qs-modal{width:100%;max-width:440px;padding:32px;border-radius:26px;background:#FFFDF9;color:#4B3A2F;font-family:'Poppins',system-ui,sans-serif;box-shadow:0 40px 80px -30px rgba(0,0,0,.7);animation:qsPop .35s cubic-bezier(.22,.61,.36,1) both}
+.qs-modal.wide{max-width:680px}
+.qs-modal h3{font-family:'Playfair Display',Georgia,serif;font-size:24px;color:#493628;margin-bottom:10px}
+.qs-modal p{color:#7A6B5F;line-height:1.7;font-size:15px}
+.qs-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:26px}
+.qs-btn{border:0;cursor:pointer;padding:12px 26px;border-radius:999px;font:600 14.5px 'Poppins',system-ui,sans-serif;transition:transform .3s,background .3s,color .3s}
+.qs-btn:hover{transform:translateY(-2px)}
+.qs-btn.primary{background:linear-gradient(135deg,#8B6A4E,#6F533C);color:#fff}
+.qs-btn.danger{background:#B4424F;color:#fff}
+.qs-btn.ghost{background:#F3EBDD;color:#6F533C}
+@keyframes qsFade{from{opacity:0}to{opacity:1}}
+@keyframes qsPop{from{opacity:0;transform:translateY(16px) scale(.97)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.qs-toast,.qs-modal,.qs-modal-overlay{animation:none;transition:none}}
